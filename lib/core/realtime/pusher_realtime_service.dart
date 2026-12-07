@@ -45,6 +45,9 @@ class PusherRealtimeService with WidgetsBindingObserver {
   RealtimeConfigModel? _activeConfig;
   String? _activeToken;
 
+  Future<void>? _connectingFuture;
+  RealtimeConfigModel? _connectingConfig;
+
   final Set<String> _desiredPrivateChannels = <String>{};
   final Map<String, PrivateChannel> _subscribedChannels =
       <String, PrivateChannel>{};
@@ -80,6 +83,29 @@ class PusherRealtimeService with WidgetsBindingObserver {
   Future<void> connect(RealtimeConfigModel config) async {
     if (!config.isValid) return;
 
+    while (_connectingFuture != null) {
+      if (_connectingConfig == config) {
+        return _connectingFuture!;
+      }
+      try {
+        await _connectingFuture;
+      } catch (_) {}
+    }
+
+    _connectingConfig = config;
+    final future = _performConnect(config);
+    _connectingFuture = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_connectingFuture, future)) {
+        _connectingFuture = null;
+        _connectingConfig = null;
+      }
+    }
+  }
+
+  Future<void> _performConnect(RealtimeConfigModel config) async {
     final token = await _storage.getToken();
     if (token == null || token.isEmpty) return;
 
@@ -98,6 +124,8 @@ class PusherRealtimeService with WidgetsBindingObserver {
     _cancelReconnectTimer();
 
     await _disposeClientOnly();
+    if (_manualDisconnect) return;
+
     _emitState(
       const RealtimeConnectionState(status: RealtimeStatus.connecting),
     );
@@ -517,6 +545,18 @@ class PusherRealtimeService with WidgetsBindingObserver {
     await _tokenRefreshSub?.cancel();
     await _connectivitySub?.cancel();
     await disconnect();
+    if (!_connectionController.isClosed) {
+      await _connectionController.close();
+    }
+    if (!_reconnectedController.isClosed) {
+      await _reconnectedController.close();
+    }
+    if (!_eventsController.isClosed) {
+      await _eventsController.close();
+    }
+    if (!_typingController.isClosed) {
+      await _typingController.close();
+    }
   }
 }
 
